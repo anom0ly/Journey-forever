@@ -7,7 +7,7 @@ A small World of Warcraft addon for WoW Forever (interface 16001). It takes scre
 - **Automatic screenshots**, each logged with time, place and what happened:
   - On by default: dungeon completed (final boss killed), epic item looted, level up, halfway through a level (50% XP).
   - Off by default: rare (blue) item looted, death, any boss killed, rare mob killed, first visit to a zone.
-  - Optionally hides the interface for the shot (out of combat only).
+  - Optionally hides the interface for the shot (out of combat only). Dungeon clears at level 60 always keep the interface showing.
   - Print Screen shots you take yourself are logged too, so the site can place them.
 - **Notes**: `/jf note <text>` saves a note at your current spot.
 - A window (`/jf`) with Screenshots, Notes and Settings tabs, and a minimap button.

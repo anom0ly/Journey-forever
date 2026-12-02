@@ -217,6 +217,62 @@ test("secret boss names fall back to leaving", function()
     eq(last(db.screenshots).detail.instance, "Shadowfang Keep", "instance")
 end)
 
+test("dungeon clear hides the interface while levelling", function()
+    W.player.instance, W.player.instanceID = "Razorfen Kraul", 47
+    W.Fire("PLAYER_ENTERING_WORLD", false, false)
+    W.Advance(5)
+    local seen
+    local orig = Screenshot
+    Screenshot = function() seen = W.uiVisible; return orig() end
+    W.Fire("ENCOUNTER_END", 9, "Charlga Razorflank", 1, 5, 1)
+    W.Advance(3)
+    Screenshot = orig
+    W.Fire("SCREENSHOT_SUCCEEDED")
+    local s = last(db.screenshots)
+    eq(s.kind, "dungeon", "kind")
+    eq(seen, false, "hidden for the shot")
+    eq(s.hiddenUI, true, "logged as hidden")
+    eq(W.uiVisible, true, "shown again after")
+    W.player.instance = nil
+    W.Fire("PLAYER_ENTERING_WORLD", false, false)
+    W.Advance(6)
+end)
+
+test("dungeon clear at 60 keeps the interface, boss shot too", function()
+    local level = W.player.level
+    W.player.level = 60
+    db.settings.shots.boss = true
+    W.player.instance, W.player.instanceID = "Scholomance", 289
+    W.Fire("PLAYER_ENTERING_WORLD", false, false)
+    W.Advance(5)
+    local n, hides = #db.screenshots, 0
+    local orig = SetUIVisibility
+    SetUIVisibility = function(show) if not show then hides = hides + 1 end return orig(show) end
+    W.Fire("ENCOUNTER_END", 9, "Darkmaster Gandling", 1, 5, 1)
+    W.Advance(3)
+    W.Fire("SCREENSHOT_SUCCEEDED")
+    SetUIVisibility = orig
+    eq(hides, 0, "interface never hidden")
+    eq(#db.screenshots, n + 2, "boss and dungeon entries")
+    eq(db.screenshots[n + 2].kind, "dungeon", "dungeon")
+    eq(db.screenshots[n + 1].hiddenUI, nil, "boss not hidden")
+    eq(db.screenshots[n + 2].hiddenUI, nil, "dungeon not hidden")
+    -- Other kinds still hide it at 60.
+    hides = 0
+    SetUIVisibility = function(show) if not show then hides = hides + 1 end return orig(show) end
+    W.Fire("ENCOUNTER_END", 3, "Rattlegore", 1, 5, 1)
+    W.Advance(3)
+    W.Fire("SCREENSHOT_SUCCEEDED")
+    SetUIVisibility = orig
+    eq(last(db.screenshots).kind, "boss", "ordinary boss")
+    eq(hides, 1, "ordinary boss shot still hides")
+    db.settings.shots.boss = false
+    W.player.level = level
+    W.player.instance = nil
+    W.Fire("PLAYER_ENTERING_WORLD", false, false)
+    W.Advance(6)
+end)
+
 test("two triggers at once share one screenshot", function()
     db.settings.shots.boss = true
     W.player.instance, W.player.instanceID = "Gnomeregan", 90
