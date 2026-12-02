@@ -122,13 +122,21 @@ local function InstanceNow()
     return Str(name), Num(instanceID), kind
 end
 
+-- At max level a dungeon clear is shot with the interface showing, even
+-- when "Hide the game interface" is on. Clears while levelling still hide it.
+local MAX_LEVEL = 60
+local function KeepUIAtMax()
+    local level = ns.Level()
+    return level ~= nil and level >= MAX_LEVEL
+end
+
 local function Cleared(run, boss, via)
     run.cleared = run.cleared or {}
     local key = boss or via
     if run.cleared[key] then return end
     run.cleared[key] = true
     ns.TakeShot("dungeon", { instance = run.instance, instanceID = run.instanceID, boss = boss, via = via },
-        { delay = via == "encounter" and 2 or 3 })
+        { delay = via == "encounter" and 2 or 3, keepUI = KeepUIAtMax() })
 end
 
 -- Left a dungeon: if bosses died but the end was never seen, call it cleared.
@@ -177,10 +185,14 @@ ns.On("ENCOUNTER_END", function(_, name, _, _, success)
         run.lastBoss = name or run.lastBoss
         if not name then run.secret = true end
     end
-    if run and name and FINAL_BOSSES[name:lower()] then
+    local final = run and name and FINAL_BOSSES[name:lower()]
+    if final then
         Cleared(run, name, "encounter")
     end
-    ns.TakeShot("boss", { boss = name, instance = where.instance, instanceID = where.instanceID }, { delay = 1 })
+    -- The end boss's shot shares a picture with the clear, so it keeps the
+    -- interface whenever the clear does.
+    ns.TakeShot("boss", { boss = name, instance = where.instance, instanceID = where.instanceID },
+        { delay = 1, keepUI = final and KeepUIAtMax() or nil })
 end)
 
 ---------------------------------------------------------------------------

@@ -97,7 +97,7 @@ local function BuildShots(page)
         cb:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", anchor == left and -2 or 0, gap)
         anchor, gap = cb, -14
     end
-    local hide = Check(page, "Hide the game interface in screenshots", "Out of combat only",
+    local hide = Check(page, "Hide the game interface in screenshots", "Out of combat only. Level 60 dungeon clears keep it",
         function() return ns.db.settings.hideUI end,
         function(on) ns.db.settings.hideUI = on end)
     hide:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -22)
