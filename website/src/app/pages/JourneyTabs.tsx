@@ -18,8 +18,9 @@ import {
   type LevelRow,
 } from "../../lib/stats";
 import { killStats } from "../../lib/kills";
+import { className, worldPvpStats, type Battle, type WorldPvpStats } from "../../lib/worldPvp";
 import { QUALITY_COLORS } from "../../lib/wow";
-import { day, dateTime, plural } from "../format";
+import { classColor, day, dateTime, plural } from "../format";
 
 export const TABS = [
   { id: "", label: "Overview" },
@@ -926,28 +927,36 @@ export function ProfessionsTab({ j }: { j: Journey }) {
 
 // ---------------------------------------------------------------- PvP
 
-export function PvpTab({ j }: { j: Journey }) {
+export function PvpTab({ j, base }: { j: Journey; base: string }) {
   const p = pvpStats(j);
-  if (!p.matches.length && !p.duels.length) {
+  const w = worldPvpStats(j);
+  if (!p.matches.length && !p.duels.length && !w.fights.length) {
     return (
       <div class="card">
-        <h2>No battlegrounds or duels yet</h2>
-        <Empty>Battleground results and duels show here once Road to Sixty 1.18 records them.</Empty>
+        <h2>No battlegrounds, duels or world PvP yet</h2>
+        <Empty>Battleground results and duels show here once Road to Sixty 1.18 records them, and players killed in the open world from Road to Sixty 1.21.</Empty>
       </div>
     );
   }
-  const maxHk = Math.max(1, ...p.weeks.map((w) => w.hk));
+  const maxHk = Math.max(1, ...p.weeks.map((w) => w.hk + w.world));
+  const anyWorld = p.weeks.some((w) => w.world > 0);
   const H = 200, CW = 640;
   const bw = Math.min(140, (CW - 80) / Math.max(1, p.weeks.length));
   return (
     <>
-      <section class="tiles five">
-        <Tile label="Battlegrounds" value={p.matches.length} sub={[`${p.won} won`, `${p.lost} lost`, p.left ? `${p.left} left early` : ""].filter(Boolean).join(" · ")} />
-        <Tile label="Win rate" value={p.winRate !== undefined ? pct(p.winRate) : undefined} sub="of finished matches" tone={p.winRate !== undefined && p.winRate >= 0.5 ? "good" : undefined} />
-        <Tile label="Honorable kills" value={n(p.hk)} sub={`${n(p.kb)} killing blows`} />
-        <Tile label="Honor earned" value={n(p.honor)} sub="bonus honor included" />
-        <Tile label="Duels" value={p.duels.length} sub={`${p.duelsWon} won · ${p.duelsLost} lost`} />
-      </section>
+      {w.fights.length > 0 && <OpenWorld w={w} base={base} />}
+      {w.fights.length > 0 && (p.matches.length > 0 || p.duels.length > 0) && (
+        <h2 style={{ fontSize: "22px", margin: "8px 0 -8px" }}>Battlegrounds and duels</h2>
+      )}
+      {(p.matches.length > 0 || p.duels.length > 0) && (
+        <section class="tiles five">
+          <Tile label="Battlegrounds" value={p.matches.length} sub={[`${p.won} won`, `${p.lost} lost`, p.left ? `${p.left} left early` : ""].filter(Boolean).join(" · ")} />
+          <Tile label="Win rate" value={p.winRate !== undefined ? pct(p.winRate) : undefined} sub="of finished matches" tone={p.winRate !== undefined && p.winRate >= 0.5 ? "good" : undefined} />
+          <Tile label="Honorable kills" value={n(p.hk)} sub={`${n(p.kb)} killing blows, in battlegrounds`} />
+          <Tile label="Honor earned" value={n(p.honor)} sub="in battlegrounds, bonus honor included" />
+          <Tile label="Duels" value={p.duels.length} sub={`${p.duelsWon} won · ${p.duelsLost} lost`} />
+        </section>
+      )}
 
       {p.maps.length > 0 && (
         <>
@@ -1029,19 +1038,28 @@ export function PvpTab({ j }: { j: Journey }) {
       <section class="split">
         {p.weeks.length > 0 && (
           <div class="card wide">
-            <h2>Honorable kills over time</h2>
-            <svg viewBox={`0 0 ${CW} ${H}`} class="chart" role="img" aria-label={`Honorable kills per week: ${p.weeks.map((w) => w.hk).join(", ")}`}>
-              {p.weeks.map((w, i) => {
-                const h = (w.hk / maxHk) * (H - 60);
+            <div class="row between" style={{ alignItems: "baseline" }}>
+              <h2>Honorable kills over time</h2>
+              {anyWorld && (
+                <span class="tiny muted">
+                  <span class="key" style={{ background: "var(--gold)" }} /> Open world <span class="key" style={{ background: "var(--teal)", marginLeft: "12px" }} /> Battlegrounds
+                </span>
+              )}
+            </div>
+            <svg viewBox={`0 0 ${CW} ${H}`} class="chart" role="img" aria-label={`Honorable kills per week: ${p.weeks.map((w) => w.hk + w.world).join(", ")}`}>
+              {p.weeks.map((wk, i) => {
+                const h = (wk.hk / maxHk) * (H - 60), hw = (wk.world / maxHk) * (H - 60);
                 const x = 40 + i * bw + bw * 0.2;
                 return (
-                  <g key={w.week}>
+                  <g key={wk.week}>
+                    <title>{`Week ${wk.week}: ${wk.hk} in battlegrounds, ${wk.world} in the open world`}</title>
                     <rect x={x} y={H - 30 - h} width={bw * 0.6} height={Math.max(1, h)} rx="3" fill="var(--teal)" />
-                    <text x={x + bw * 0.3} y={H - 36 - h} text-anchor="middle" class="strong">
-                      {w.hk}
+                    {wk.world > 0 && <rect x={x} y={H - 30 - h - hw} width={bw * 0.6} height={hw} rx="3" fill="var(--gold)" />}
+                    <text x={x + bw * 0.3} y={H - 36 - h - hw} text-anchor="middle" class="strong">
+                      {wk.hk + wk.world}
                     </text>
                     <text x={x + bw * 0.3} y={H - 10} text-anchor="middle">
-                      Week {w.week}
+                      Week {wk.week}
                     </text>
                   </g>
                 );
@@ -1072,6 +1090,156 @@ export function PvpTab({ j }: { j: Journey }) {
           )}
         </div>
       </section>
+    </>
+  );
+}
+
+// Players of the other faction killed outside battlegrounds, and deaths to
+// players there (Road to Sixty 1.21 on). Never by name.
+function OpenWorld({ w, base }: { w: WorldPvpStats; base: string }) {
+  const days = w.since ? Math.max(1, Math.ceil((w.fights.at(-1)!.t - w.since.t) / 86400)) : 0;
+  const perDeath = w.deaths ? (w.kills / w.deaths).toFixed(1) : undefined;
+  const classRows = (rows: WorldPvpStats["victimsByClass"], tone: string, title: string, sub: string, foot?: string) => {
+    const top = Math.max(1, ...rows.map((r) => r.count));
+    return (
+      <div class="card">
+        <div class="row between" style={{ alignItems: "baseline" }}>
+          <h2>{title}</h2>
+          <span class="tiny muted">{sub}</span>
+        </div>
+        {rows.length ? (
+          rows.slice(0, 9).map((r) => (
+            <div class="stack small" style={{ gap: "4px" }} key={r.cls ?? "?"}>
+              <div class="row between">
+                <span>
+                  <span class="key" style={{ background: r.cls ? classColor(r.cls) : "var(--line-2)" }} />
+                  {r.cls ? className(r.cls) : <span class="muted">Not seen</span>}
+                </span>
+                <span class="num">{r.count}</span>
+              </div>
+              <div class="meter">
+                <div style={{ width: `${Math.round((r.count / top) * 100)}%`, background: r.cls ? tone : "var(--line-2)" }} />
+              </div>
+            </div>
+          ))
+        ) : (
+          <Empty>None yet.</Empty>
+        )}
+        {foot && <p class="tiny muted">{foot}</p>}
+      </div>
+    );
+  };
+  const zoneTop = Math.max(1, ...w.byZone.map((z) => z.kills));
+  return (
+    <>
+      <div class="row" style={{ gap: "10px", alignItems: "baseline", margin: "0 0 -8px" }}>
+        <h2 style={{ fontSize: "22px" }}>Open world</h2>
+        {w.since && (
+          <span class="tiny muted">
+            from level {w.since.level} · {plural(days, "day")}
+          </span>
+        )}
+      </div>
+      <section class="tiles five">
+        <Tile label="Players killed" value={n(w.kills)} sub="honorable kills outside battlegrounds" />
+        <Tile label="Killed by players" value={n(w.deaths)} sub={perDeath ? `${perDeath} kills for each death` : "outside battlegrounds"} />
+        <Tile label="Honor from the world" value={n(w.honor)} sub={w.kills ? `${Math.round(w.honor / w.kills)} per kill on average` : undefined} />
+        <Tile label="Battles" value={w.battles.length} sub={w.battles.length ? `${w.battlesWon} won · ${w.battlesLost} lost` : "4 or more fights in one place"} />
+        <Tile label="Most fought over" value={w.mostFought?.zone} sub={w.mostFought ? `${plural(w.mostFought.battles, "battle")} · ${w.mostFought.kills} kills, ${w.mostFought.deaths} deaths` : "no battles yet"} />
+      </section>
+
+      <section class="card">
+          <div class="row between" style={{ alignItems: "baseline" }}>
+            <h2>Battles</h2>
+            <span class="tiny muted">4 or more kills and deaths close in place and time</span>
+          </div>
+          {w.battles.length ? (
+            <div class="table-wrap">
+              <table class="data nowrap">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Where</th>
+                    <th>Level</th>
+                    <th>Score</th>
+                    <th>Result</th>
+                    <th>Honor</th>
+                    <th>Length</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <ShowMore
+                    rows={w.battles}
+                    first={6}
+                    render={(b: Battle) => (
+                      <tr key={b.first}>
+                        <td>
+                          <a href={`${base}/replay?t=${b.first}`} title="Open this battle on the replay">
+                            {day(b.first)}
+                          </a>
+                        </td>
+                        <td>{b.zone ?? "—"}</td>
+                        <td>{b.level}</td>
+                        <td class="num">
+                          <span class="tone-good">{b.kills}</span> – <span class="tone-red">{b.deaths}</span>
+                        </td>
+                        <td class={b.result === "won" ? "tone-good" : b.result === "lost" ? "tone-red" : "muted"}>{b.result === "won" ? "Won" : b.result === "lost" ? "Lost" : "Even"}</td>
+                        <td class="num">{b.honor || "—"}</td>
+                        <td>{b.last > b.first ? duration(b.last - b.first) : "—"}</td>
+                      </tr>
+                    )}
+                  />
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty>No battles yet. Four or more kills and deaths close together in place and time make one.</Empty>
+          )}
+          <p class="tiny muted">Score: players killed – your deaths. Click a date to open the battle on the replay.</p>
+      </section>
+
+      <section class="split">
+        {classRows(
+          w.victimsByClass,
+          "var(--teal)",
+          "Who you killed",
+          "by class",
+          w.victimsByRace.length ? `Race: ${w.victimsByRace.slice(0, 5).map((r) => `${r.race} ${r.count}`).join(" · ")}` : undefined,
+        )}
+        {classRows(
+          w.killersByClass,
+          "var(--red)",
+          "Who killed you",
+          "by class",
+          w.killerGap
+            ? `Average killer: ${Math.abs(w.killerGap.average) < 0.5 ? "your level" : `${Math.abs(Math.round(w.killerGap.average))} level${Math.abs(Math.round(w.killerGap.average)) === 1 ? "" : "s"} ${w.killerGap.average > 0 ? "above" : "below"} you`}${w.killerGap.higher5 ? ` · ${w.killerGap.higher5} were 5+ levels higher` : ""}`
+            : undefined,
+        )}
+      </section>
+
+      {w.byZone.length > 0 && (
+        <section class="card">
+          <div class="row between" style={{ alignItems: "baseline" }}>
+            <h2>Where you fought</h2>
+            <span class="tiny muted">players killed · your deaths to players, by zone</span>
+          </div>
+          {w.byZone.slice(0, 8).map((z) => (
+            <div class="stack small" style={{ gap: "4px" }} key={z.zone}>
+              <div class="row between">
+                <span>{z.zone}</span>
+                <span class="num">
+                  {z.kills} <span class="muted">· {z.deaths}</span>
+                </span>
+              </div>
+              <div class="meter">
+                <div style={{ width: `${Math.round((z.kills / zoneTop) * 100)}%` }} />
+              </div>
+            </div>
+          ))}
+          {w.topRank && <p class="tiny muted">Highest rank you killed: {w.topRank.name} (rank {w.topRank.rank}).</p>}
+          <p class="tiny muted">Other players are never named. A kill that gave no honor isn't recorded, and kills inside battlegrounds count with each match below.</p>
+        </section>
+      )}
     </>
   );
 }

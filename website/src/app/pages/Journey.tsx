@@ -515,7 +515,7 @@ export function JourneyView({ j, stored, shots, base, onStored, tab = "" }: { j:
       ) : tab === "professions" ? (
         <ProfessionsTab j={j} />
       ) : tab === "pvp" ? (
-        <PvpTab j={j} />
+        <PvpTab j={j} base={base} />
       ) : tab === "levels" ? (
         <LevelsTab j={j} base={base} />
       ) : (

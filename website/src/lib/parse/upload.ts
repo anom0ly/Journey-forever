@@ -5,7 +5,8 @@
 import { addFriends, type FriendLists } from "../friends";
 import type { Journey } from "../journey";
 import { LuaParseError, parseSavedVariables, type LuaValue } from "../lua";
-import { buildJourney, characterKey } from "../merge";
+import { isOwnName } from "../deathKind";
+import { buildJourney, characterKey, isRulesetRealm } from "../merge";
 import { parseJourneyForever } from "./jf";
 import { parseJourneyTracker } from "./jt";
 import { parseRoadToSixtyAccount, parseRoadToSixtyChar, type RosterEntry } from "./rts";
@@ -72,6 +73,22 @@ function read(file: InputFile): Record<string, LuaValue> | string {
   }
 }
 
+// A death Road to Sixty saved before 1.21 as a player's kill under the
+// character's own name was their own explosive. Picked files leave the
+// parser no name to compare: the killer's name waits here, and never stays.
+function resolveOwnBlows(j: Journey): void {
+  for (const e of j.events) {
+    if (e.k !== "die" || e.killerName === undefined) continue;
+    if (isOwnName(j.character.name, e.killerName as string)) {
+      e.killerKind = "self";
+      delete e.killerClass;
+      delete e.killerLevel;
+      delete e.killerRace;
+    }
+    delete e.killerName;
+  }
+}
+
 export function readUpload(files: InputFile[], now?: number): UploadResult {
   const notes: FileNote[] = [];
   const byFolder = new Map<string, Contribution[]>();
@@ -122,11 +139,16 @@ export function readUpload(files: InputFile[], now?: number): UploadResult {
     const r = roster.find((x) => (j.character.guid && x.guid === j.character.guid) || (x.name === j.character.name && x.realm === j.character.realm));
     if (r) {
       // The roster has the realm as the game names it (folder names drop spaces).
-      if (r.realm) j.character.realm = r.realm;
+      // Since Forever's client update of 21 November the game gives addons
+      // no realm, and Road to Sixty 1.20.12 on may name a new character's by
+      // its ruleset ("PvP"): the folder's name is the better guess then.
+      if (r.realm && !isRulesetRealm(r.realm)) j.character.realm = r.realm;
       if (r.name) j.character.name = r.name;
       j.character.className ??= r.className;
+      j.character.race ??= r.race;
       j.character.key = characterKey(j.character);
     }
+    resolveOwnBlows(j);
     if (!j.character.name || j.character.name === "Unknown") {
       unnamed.push({ files: filesOf.get(folder) ?? [], sources: j.sources });
       continue;

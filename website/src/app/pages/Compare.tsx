@@ -10,6 +10,7 @@ import { slugFromLink } from "../../lib/search";
 import { duration, gold, played } from "../../lib/insights";
 import { km } from "../../lib/path";
 import { deathStats, goldStats, levelStats, professionStats, pvpStats, SKILL_CAPS } from "../../lib/stats";
+import { className, worldPvpStats } from "../../lib/worldPvp";
 import { api, ApiError, type PublicHit, type Screenshot, type StoredCharacter } from "../api";
 import { classColor, describeCharacter, plural } from "../format";
 import { friendCharacters, friendSlugs, useFriends } from "../friends";
@@ -963,8 +964,9 @@ function ProfessionsTab({ ja, jb, names, cut }: TabProps) {
 
 function PvpTab({ ja, jb, cut }: TabProps) {
   const pa = pvpStats(ja), pb = pvpStats(jb);
-  const none = (p: typeof pa) => !p.hk && !p.matches.length && !p.duels.length;
-  if (none(pa) && none(pb)) {
+  const wa = worldPvpStats(ja), wb = worldPvpStats(jb);
+  const none = (p: typeof pa, w: typeof wa) => !p.hk && !p.matches.length && !p.duels.length && !w.fights.length;
+  if (none(pa, wa) && none(pb, wb)) {
     return (
       <section class="card">
         <h2>No PvP yet</h2>
@@ -974,12 +976,34 @@ function PvpTab({ ja, jb, cut }: TabProps) {
   }
   const rec = (p: typeof pa) => (p.matches.length ? `${p.won}–${p.lost}` : undefined);
   const rate = (p: typeof pa) => (p.winRate !== undefined ? `${Math.round(p.winRate * 100)}% won` : undefined);
+  const has = (w: typeof wa) => w.fights.length > 0;
+  const perDeath = (w: typeof wa) => (has(w) ? (w.deaths ? (w.kills / w.deaths).toFixed(1) : `${w.kills} : 0`) : undefined);
+  const battles = (w: typeof wa) => (w.battles.length ? `${w.battlesWon} of ${w.battles.length}` : has(w) ? "0" : undefined);
+  const topClass = (w: typeof wa) => w.victimsByClass.find((c) => c.cls)?.cls;
   return (
-    <section class="tiles four">
-      <Duo label="Honorable kills" a={pa.hk} b={pb.hk} />
-      <Duo label="Battlegrounds won–lost" a={rec(pa)} b={rec(pb)} sub={[rate(pa), rate(pb)].filter(Boolean).join(" · ") || undefined} />
-      <Duo label="Honor" a={pa.honor || undefined} b={pb.honor || undefined} />
-      <Duo label="Duels won" a={pa.duels.length ? `${pa.duelsWon} of ${pa.duels.length}` : undefined} b={pb.duels.length ? `${pb.duelsWon} of ${pb.duels.length}` : undefined} />
-    </section>
+    <>
+      {(has(wa) || has(wb)) && (
+        <>
+          <h2 style={{ fontSize: "22px" }}>Open world</h2>
+          <section class="tiles four">
+            <Duo label="Players killed" a={has(wa) ? wa.kills : undefined} b={has(wb) ? wb.kills : undefined} />
+            <Duo label="Killed by players" a={has(wa) ? wa.deaths : undefined} b={has(wb) ? wb.deaths : undefined} />
+            <Duo label="Kills per death" a={perDeath(wa)} b={perDeath(wb)} />
+            <Duo label="Honor from the world" a={has(wa) ? wa.honor : undefined} b={has(wb) ? wb.honor : undefined} />
+            <Duo label="Battles won" a={battles(wa)} b={battles(wb)} />
+            <Duo label="Most fought over" a={wa.mostFought?.zone} b={wb.mostFought?.zone} wordy />
+            <Duo label="Class killed most" a={topClass(wa) && className(topClass(wa))} b={topClass(wb) && className(topClass(wb))} wordy />
+          </section>
+          <p class="tiny muted" style={{ marginTop: "-12px" }}>Recorded by Road to Sixty 1.21 and later. Other players are never named.</p>
+          <h2 style={{ fontSize: "22px" }}>Battlegrounds and duels</h2>
+        </>
+      )}
+      <section class="tiles four">
+        <Duo label="Honorable kills" a={pa.hk} b={pb.hk} sub="in battlegrounds" />
+        <Duo label="Battlegrounds won–lost" a={rec(pa)} b={rec(pb)} sub={[rate(pa), rate(pb)].filter(Boolean).join(" · ") || undefined} />
+        <Duo label="Honor" a={pa.honor || undefined} b={pb.honor || undefined} />
+        <Duo label="Duels won" a={pa.duels.length ? `${pa.duelsWon} of ${pa.duels.length}` : undefined} b={pb.duels.length ? `${pb.duelsWon} of ${pb.duels.length}` : undefined} />
+      </section>
+    </>
   );
 }
