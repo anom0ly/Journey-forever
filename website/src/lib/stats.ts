@@ -7,6 +7,8 @@ import { zoneAt, zoneName } from "./insights";
 import { distanceByMode } from "./path";
 import { GATHER_NAMES } from "./wow";
 import { levelSeconds } from "./levelTime";
+import { isSelfDeath } from "./deathKind";
+import { playerLabel } from "./pvpLabels";
 
 // ---------------------------------------------------------------- shared
 
@@ -95,13 +97,14 @@ export function isPvpRun(run: RunSummary | undefined): boolean {
 
 // ---------------------------------------------------------------- deaths
 
-export type KillerKind = "creature" | "player" | "pet" | "world" | "unknown";
+export type KillerKind = "creature" | "player" | "pet" | "world" | "self" | "unknown";
 
 export interface DeathRow {
   t: number;
   level?: number;
   killer?: string; // undefined for another player or their pet: never named
   kind: KillerKind;
+  who?: string; // a player killer as seen: "level 44 Orc Rogue" (Road to Sixty 1.21 on)
   spell?: string;
   where?: string;
   zone?: string;
@@ -124,15 +127,18 @@ export interface DeathStats {
   played?: number;
 }
 
-function killerKind(e: JEvent): KillerKind {
+function killerKind(j: Journey, e: JEvent): KillerKind {
+  if (isSelfDeath(j, e)) return "self";
   const k = e.killerKind;
   if (k === "player" || k === "pet" || k === "world" || k === "creature") return k;
   return typeof e.killer === "string" ? "creature" : "unknown";
 }
 
-export function deathLabel(d: Pick<DeathRow, "kind" | "killer">): string {
-  if (d.kind === "player") return "Another player";
-  if (d.kind === "pet") return "Another player's pet";
+export function deathLabel(d: Pick<DeathRow, "kind" | "killer" | "who">): string {
+  const who = d.who && d.who.charAt(0).toUpperCase() + d.who.slice(1);
+  if (d.kind === "player") return who ?? "Another player";
+  if (d.kind === "pet") return who ? `${who}'s pet` : "Another player's pet";
+  if (d.kind === "self") return "Your own explosive";
   if (d.kind === "world") return d.killer ?? "The world";
   return d.killer ?? "Unknown";
 }
@@ -151,8 +157,9 @@ export function deathStats(j: Journey): DeathStats {
     rows.push({
       t: e.t,
       level: e.level as number | undefined,
-      killer: e.killerKind === "player" || e.killerKind === "pet" ? undefined : (e.killer as string | undefined),
-      kind: killerKind(e),
+      killer: e.killerKind === "player" || e.killerKind === "pet" || isSelfDeath(j, e) ? undefined : (e.killer as string | undefined),
+      kind: killerKind(j, e),
+      who: e.killerKind === "player" || e.killerKind === "pet" ? playerLabel(e.killerClass, e.killerRace, e.killerLevel) : undefined,
       spell: e.spell as string | undefined,
       zone,
       where: [zone, e.subzone].filter(Boolean).join(", ") || undefined,
@@ -200,6 +207,7 @@ export function deathStats(j: Journey): DeathStats {
     { label: "Creatures, in dungeons", count: count((r) => r.kind === "creature" && r.inInstance), tone: "gold" as const },
     { label: "Other players", count: count((r) => r.kind === "player" || r.kind === "pet"), tone: "red" as const },
     { label: "Falling, drowning, lava", count: count((r) => r.kind === "world"), tone: "grey" as const },
+    { label: "Your own explosives", count: count((r) => r.kind === "self"), tone: "grey" as const },
     { label: "Not known", count: count((r) => r.kind === "unknown"), tone: "grey" as const },
   ].filter((c) => c.count > 0);
 
@@ -541,7 +549,7 @@ export interface PvpStats {
   kb: number;
   honor: number;
   maps: MapStats[];
-  weeks: { week: number; from: number; hk: number }[];
+  weeks: { week: number; from: number; hk: number; world: number }[]; // hk: battlegrounds'
   duels: DuelRow[]; // newest first
   duelsWon: number;
   duelsLost: number;
@@ -590,14 +598,20 @@ export function pvpStats(j: Journey): PvpStats {
     };
   }).sort((a, b) => b.played - a.played || a.name.localeCompare(b.name));
 
+  // Honorable kills each week: battlegrounds' from their score boards, the
+  // open world's (Road to Sixty 1.21 on) one by one.
   const weeks: PvpStats["weeks"] = [];
-  if (matches.length) {
-    const first = matches[0].t;
-    for (const m of matches) {
-      const week = Math.floor((m.t - first) / (7 * 86400)) + 1;
-      while (weeks.length < week) weeks.push({ week: weeks.length + 1, from: first + weeks.length * 7 * 86400, hk: 0 });
-      weeks[week - 1].hk += m.pvp.hk ?? 0;
-    }
+  const bgs = visits(j).filter((v) => v.pvp);
+  const world = j.events.filter((e) => e.k === "hk" && !bgs.some((v) => e.t >= v.from && e.t <= v.to)).map((e) => e.t);
+  const first = Math.min(matches[0]?.t ?? Infinity, world[0] ?? Infinity);
+  if (Number.isFinite(first)) {
+    const weekOf = (t: number) => {
+      const week = Math.floor((t - first) / (7 * 86400)) + 1;
+      while (weeks.length < week) weeks.push({ week: weeks.length + 1, from: first + weeks.length * 7 * 86400, hk: 0, world: 0 });
+      return weeks[week - 1];
+    };
+    for (const m of matches) weekOf(m.t).hk += m.pvp.hk ?? 0;
+    for (const t of world) weekOf(t).world++;
   }
 
   const duels: DuelRow[] = j.events

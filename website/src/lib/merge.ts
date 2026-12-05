@@ -272,7 +272,7 @@ export function buildJourney(parts: Contribution[], now = Math.floor(Date.now() 
 function eventKey(e: JEvent): string {
   const extra = e.questID ?? e.level ?? e.mapID ?? e.instanceID ?? (e.item as { id?: number } | undefined)?.id ?? e.name ?? e.text ?? e.kind ?? e.slot ?? "";
   // A skill can rise more than one step in a second (several found at login).
-  const rank = e.k === "skill" ? `|${String(e.rank)}` : "";
+  const rank = e.k === "skill" ? `|${String(e.rank)}` : e.k === "hk" ? `|${String(e.class)}|${String(e.race)}|${String(e.honor)}` : "";
   return `${e.t}|${e.k}|${String(extra)}${rank}`;
 }
 
@@ -437,6 +437,23 @@ export function keptName(old: string | undefined, next: string | undefined): str
   return next;
 }
 
+// The names Road to Sixty gives a realm by its ruleset when Forever's client
+// gives none (1.20.12 on): no real realm is named so.
+const RULESET_REALMS = new Set(["PvP", "Normal", "RP", "RP-PvP", "Hardcore"]);
+export function isRulesetRealm(realm: string | undefined): boolean {
+  return !!realm && RULESET_REALMS.has(realm);
+}
+
+// A stored realm stays when the new upload only has a ruleset's name for it,
+// or the folder's name for it (the game drops the spaces there).
+export function keptRealm(old: string | undefined, next: string | undefined): string {
+  const real = (r: string | undefined) => !!r && r !== "Unknown" && !isRulesetRealm(r);
+  if (!real(old)) return next ?? old ?? "Unknown";
+  if (!real(next)) return old!;
+  if (old!.replace(/\s/g, "") === next!.replace(/\s/g, "")) return old!;
+  return next!;
+}
+
 // Folds a newly uploaded journey into the stored one. Saved files are
 // cumulative, so the new one usually holds everything; the union keeps what
 // a wiped or reset file no longer has (the beta's files were deleted once),
@@ -482,6 +499,7 @@ export function mergeJourneys(old: Journey | undefined, next: Journey): Journey 
     ...old.character,
     ...next.character,
     name: keptName(old.character.name, next.character.name),
+    realm: keptRealm(old.character.realm, next.character.realm),
     level: Math.max(old.character.level, next.character.level),
   };
   const levels = mergeLevels([next.levels, old.levels], true);

@@ -10,6 +10,7 @@ import { useJourney, type JourneySource } from "../source";
 import type { Screenshot } from "../api";
 import { pinsAt, pinsOf, type Pin } from "../../lib/pins";
 import { CLICK_SLOP, drawPin, drawPinMark, PinCard } from "../PinCard";
+import { battlesOf, factionOf, fightsOf, type Battle, type Faction } from "../../lib/worldPvp";
 
 const SPEEDS = [1, 8, 32, 128, 512, 2048];
 
@@ -18,6 +19,7 @@ const LAYERS = [
   { id: "t", label: "Flight path", color: "#6B4FA0", style: "dashed" },
   { id: "g", label: "Ghost (corpse run)", color: "#FFFFFF", style: "dotted" },
   { id: "die", label: "Deaths", color: "#F29C93", style: "solid" },
+  { id: "pvp", label: "World PvP", color: "#E0B252", style: "solid" },
   { id: "lvl", label: "Level ups and quests", color: "#A8761C", style: "dotted" },
   { id: "in", label: "Dungeon entrances", color: "#6B4FA0", style: "solid" },
   { id: "shot", label: "Screenshots and notes", color: "#7A3FB0", style: "solid" },
@@ -80,10 +82,74 @@ export function draw(
   art: (mapID: number, feathered?: boolean) => HTMLCanvasElement | undefined,
   fade: Fade,
   pinned?: number,
+  battles?: Battle[],
 ) {
   drawMap(ctx, w, h, view, c, visited, art, fade, pinned);
   const { sx, sy } = screen(view, w, h);
-  drawPaths(ctx, w, h, j, tracks, c, now, layers, sx, sy);
+  // A battle shows as one marker until fully zoomed in, where its kills and
+  // deaths show one by one.
+  const shownBattles = battles && layers.has("pvp") && view.scale < BATTLE_ZOOM ? battles.filter((b) => b.c === c && b.first <= now) : [];
+  const covered = new Set<JEvent>(shownBattles.flatMap((b) => b.fights.map((f) => f.e)));
+  drawPaths(ctx, w, h, j, tracks, c, now, layers, sx, sy, covered);
+  const mine = factionOf(j.character.race);
+  for (const b of shownBattles) drawBattle(ctx, sx(b.y!), sy(b.x!), b, now, mine);
+}
+
+// From this zoom (pixels per yard) a battle's kills and deaths show one by one.
+export const BATTLE_ZOOM = 0.9;
+
+// A battle's marker: both sides' crests with crossed swords between, the
+// side ahead so far a little larger, and the score (kills – deaths) so far.
+export function drawBattle(ctx: CanvasRenderingContext2D, px: number, py: number, b: Battle, now: number, mine: Faction | undefined) {
+  const sofar = b.fights.filter((f) => f.t <= now);
+  const kills = sofar.filter((f) => f.kill).length, deaths = sofar.length - kills;
+  const enemy: Faction | undefined = mine === "Alliance" ? "Horde" : mine === "Horde" ? "Alliance" : undefined;
+  const crest = (cx: number, size: number, side: Faction | undefined, own: boolean) => {
+    const wd = size, ht = size * 1.15;
+    const x0 = cx - wd / 2, y0 = py - 14 - ht / 2;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + wd, y0);
+    ctx.lineTo(x0 + wd, y0 + ht * 0.62);
+    ctx.lineTo(cx, y0 + ht);
+    ctx.lineTo(x0, y0 + ht * 0.62);
+    ctx.closePath();
+    ctx.fillStyle = side === "Alliance" ? "#4A7FD0" : side === "Horde" ? "#C8463B" : own ? "#E0B252" : "#8C949F";
+    ctx.strokeStyle = "rgba(18, 13, 13, 0.9)";
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `700 ${Math.round(size * 0.45)}px Cinzel, Georgia, serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(side ? side[0] : own ? "•" : "?", cx, y0 + ht * 0.42);
+  };
+  const ahead = kills > deaths ? 1 : deaths > kills ? -1 : 0;
+  crest(px - 17, ahead > 0 ? 24 : 19, mine, true);
+  crest(px + 17, ahead < 0 ? 24 : 19, enemy, false);
+  ctx.fillStyle = "#F3E6C8";
+  ctx.font = "600 14px Inter, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("⚔", px, py - 14);
+  // The score under the crests.
+  const k = String(kills), d = String(deaths);
+  ctx.font = "600 12px Inter, sans-serif";
+  const tw = ctx.measureText(`${k} – ${d}`).width + 12;
+  ctx.fillStyle = "rgba(12, 8, 8, 0.88)";
+  ctx.beginPath();
+  ctx.roundRect(px - tw / 2, py + 4, tw, 17, 5);
+  ctx.fill();
+  ctx.textAlign = "left";
+  let x = px - tw / 2 + 6;
+  for (const [text, color] of [[k, "#8FB7FF"], [" – ", "#F0E6E2"], [d, "#FF8A7E"]] as const) {
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, py + 13);
+    x += ctx.measureText(text).width;
+  }
+  ctx.textAlign = "start";
+  ctx.textBaseline = "alphabetic";
 }
 
 // The map under the paths: the continent's art, a zone's art fading in over
@@ -223,6 +289,7 @@ function drawPaths(
   layers: Set<LayerId>,
   sx: (y: number) => number,
   sy: (x: number) => number,
+  covered: Set<JEvent> = new Set(),
 ) {
   // Dark lines with a pale edge read on light parchment and dark
   // mountains alike; the ghost run is white, so its edge is dark.
@@ -284,7 +351,16 @@ function drawPaths(
     if (e.c !== c || e.x === undefined || e.y === undefined) continue;
     const px = sx(e.y as number), py = sy(e.x as number);
     if (px < -20 || py < -20 || px > w + 20 || py > h + 20) continue;
-    if (e.k === "die" && layers.has("die")) {
+    if (covered.has(e)) continue;
+    if (e.k === "hk" && layers.has("pvp")) {
+      ctx.fillStyle = "#E0B252";
+      ctx.strokeStyle = "rgba(18, 13, 13, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (e.k === "die" && layers.has("die")) {
       ctx.lineCap = "round";
       for (const [color, width] of [["rgba(18, 13, 13, 0.85)", 6.5], ["#F29C93", 3.5]] as const) {
         ctx.strokeStyle = color;
@@ -335,6 +411,38 @@ function drawPaths(
   }
 }
 
+// A battle's report, shown while its marker is hovered. Never names anyone.
+function BattleCard({ b, x, y, w, here }: { b: Battle; x: number; y: number; w: number; here: Battle[] }) {
+  const left = Math.min(Math.max(8, x + 24), w - 316);
+  return (
+    <div class="battle-card" style={{ left: `${left}px`, top: `${Math.max(8, y - 150)}px` }} role="tooltip">
+      <strong class="serif">Battle{b.zone ? ` in ${b.zone}` : ""}</strong>
+      <span class="tiny muted">
+        {day(b.first)}, {time(b.first)} to {time(b.last)} · level {b.level}
+      </span>
+      <div class="kv small">
+        <span class="muted">Result</span>
+        <span class={b.result === "won" ? "tone-good" : b.result === "lost" ? "tone-red" : undefined}>
+          {b.result === "won" ? "Won" : b.result === "lost" ? "Lost" : "Even"}, {b.kills} kill{b.kills === 1 ? "" : "s"} to {b.deaths} death{b.deaths === 1 ? "" : "s"}
+        </span>
+        {b.honor > 0 && [<span key="ha" class="muted">Honor</span>, <span key="hb">{b.honor}</span>]}
+        {b.victim && [<span key="va" class="muted">Killed most</span>, <span key="vb">{`${b.victim.label} (${b.victim.count})`}</span>]}
+        {b.killer && [<span key="ka" class="muted">Killed you most</span>, <span key="kb">{`${b.killer.label} (${b.killer.count})`}</span>]}
+        {here.length > 1 && [
+          <span key="pa" class="muted">Battles here</span>,
+          <span key="pb">{`${here.length} · ${here.reduce((n, x) => n + x.kills, 0)} kills, ${here.reduce((n, x) => n + x.deaths, 0)} deaths`}</span>,
+        ]}
+      </div>
+      <div class="battle-line" aria-label="How the fight went, kill by kill">
+        {b.fights.map((f, i) => (
+          <i key={i} class={f.kill ? "k" : "d"} />
+        ))}
+      </div>
+      <span class="tiny muted">How the fight went: blue a kill, red a death. Click to zoom in.</span>
+    </div>
+  );
+}
+
 function Player({ j, base, shots }: { j: Journey; base: string; shots: Screenshot[] }) {
   const tracks = useMemo(() => tracksOf(j.segments), [j]);
   const pins = useMemo(() => pinsOf(j, shots), [j, shots]);
@@ -349,13 +457,28 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
     [j, clock],
   );
   const sessionStarts = useMemo(() => j.sessions.map((s) => s.start), [j]);
+  const battles = useMemo(() => battlesOf(fightsOf(j)), [j]);
+  const battleTicks = useMemo(
+    () => battles.map((b) => ({ at: clock.total ? toReplay(clock, b.first) / clock.total : 0, key: `b${b.first}` })),
+    [battles, clock],
+  );
+  // ?t=<unix seconds> opens the replay at that moment (a battle's link).
+  const startAt = useMemo(() => {
+    const t = Number(new URLSearchParams(location.search).get("t"));
+    return Number.isFinite(t) && t > 0 ? t : undefined;
+  }, []);
 
-  const [r, setR] = useState(clock.total);
+  const [r, setR] = useState(startAt !== undefined ? replayAtOrAfter(clock, startAt - 60) : clock.total);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(128);
-  const [continent, setContinent] = useState<number>(continents[0] ?? 0);
+  const [continent, setContinent] = useState<number>(() => {
+    const b = startAt !== undefined ? battles.find((x) => x.first === startAt) : undefined;
+    return b?.c ?? (startAt !== undefined ? whereAt(tracks, startAt)?.c : undefined) ?? continents[0] ?? 0;
+  });
   const [follow, setFollow] = useState(false);
-  const [layers, setLayers] = useState<Set<LayerId>>(new Set(["w", "t", "g", "die", "lvl", "shot"]));
+  const [layers, setLayers] = useState<Set<LayerId>>(new Set(["w", "t", "g", "die", "pvp", "lvl", "shot"]));
+  const [slowBattles, setSlowBattles] = useState(true);
+  const [hoverBattle, setHoverBattle] = useState<Battle>();
   const [view, setView] = useState<View>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -380,7 +503,14 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
     return () => ro.disconnect();
   }, []);
 
-  useEffect(() => setView(fitView(tracks, continent, size.w, size.h)), [continent, size.w, size.h, tracks]);
+  const focused = useRef(false);
+  useEffect(() => {
+    // Opened on a battle: centred on it until the map is moved.
+    const b = !focused.current && startAt !== undefined ? battles.find((x) => x.first === startAt && x.c === continent) : undefined;
+    if (b) {
+      setView({ cx: b.y!, cy: b.x!, scale: 0.35 });
+    } else setView(fitView(tracks, continent, size.w, size.h));
+  }, [continent, size.w, size.h, tracks]);
 
   // Play: replay seconds advance at speed x real seconds.
   useEffect(() => {
@@ -391,7 +521,11 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
       const dt = (t - last) / 1000;
       last = t;
       setR((v) => {
-        const next = Math.min(clock.total, v + dt * speed);
+        // Through a battle the replay slows to 16x, so its kills and deaths
+        // come one by one.
+        const t = toReal(clock, v);
+        const inBattle = slowBattles && layers.has("pvp") && battles.some((b) => t >= b.first - 30 && t <= b.last + 30);
+        const next = Math.min(clock.total, v + dt * (inBattle ? Math.min(speed, 16) : speed));
         if (next >= clock.total) setPlaying(false);
         return next;
       });
@@ -399,7 +533,7 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
     };
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
-  }, [playing, speed, clock.total]);
+  }, [playing, speed, clock.total, slowBattles, layers, battles]);
 
   // While playing, the map moves to whichever continent the character is on.
   useEffect(() => {
@@ -453,6 +587,19 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
     return pinsAt(pins, continent, now, e.clientX - box.left, e.clientY - box.top, sx, sy);
   };
   const closeCard = () => setOpen(undefined);
+  const battleUnder = (e: PointerEvent): Battle | undefined => {
+    if (!shown || !layers.has("pvp") || shown.scale >= BATTLE_ZOOM) return undefined;
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const { sx, sy } = screen(shown, size.w, size.h);
+    const mx = e.clientX - box.left, my = e.clientY - box.top;
+    let best: Battle | undefined, gap = 30;
+    for (const b of battles) {
+      if (b.c !== continent || b.first > now) continue;
+      const d = Math.hypot(sx(b.y!) - mx, sy(b.x!) - 8 - my);
+      if (d < gap) [best, gap] = [b, d];
+    }
+    return best;
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -469,7 +616,7 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
     const { sx, sy } = screen(shown, size.w, size.h);
     const onScreen = here && here.c === continent && sx(here.y) >= 0 && sx(here.y) <= size.w && sy(here.x) >= 0 && sy(here.x) <= size.h;
     const pinned = onScreen && recorded !== undefined ? homeZone(recorded) : undefined;
-    draw(ctx, size.w, size.h, shown, j, tracks, continent, now, layers, visited, (id, soft) => mapArt(id, redraw, soft), fade.current, pinned);
+    draw(ctx, size.w, size.h, shown, j, tracks, continent, now, layers, visited, (id, soft) => mapArt(id, redraw, soft), fade.current, pinned, battles);
     for (const [set, isOpen] of [[hover, false], [openShown, true]] as const) {
       const p = set?.[0];
       if (p) drawPinMark(ctx, sx(p.y), sy(p.x), isOpen);
@@ -483,6 +630,7 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
   const onWheel = (e: WheelEvent) => {
     if (!view) return;
     e.preventDefault();
+    focused.current = true;
     cancelAnimationFrame(glide.current);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const mx = e.clientX - rect.left - size.w / 2, my = e.clientY - rect.top - size.h / 2;
@@ -546,7 +694,7 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
         <div
           class="map"
           ref={wrapRef}
-          style={hover?.length ? { cursor: "pointer" } : undefined}
+          style={hover?.length || hoverBattle ? { cursor: "pointer" } : undefined}
           onPointerDown={(e) => {
             if (!shown) return;
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -557,13 +705,17 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
             if (!d) {
               const under = pinsUnder(e);
               if ((under[0]?.t ?? -1) !== (hover?.[0]?.t ?? -1)) setHover(under.length ? under : undefined);
+              const b = under.length ? undefined : battleUnder(e);
+              if (b !== hoverBattle) setHoverBattle(b);
               return;
             }
             if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < CLICK_SLOP) return;
             if (!d.moved) {
               d.moved = true;
+              focused.current = true;
               setFollow(false);
               setHover(undefined);
+              setHoverBattle(undefined);
             }
             setView({ ...d.view, cx: d.view.cx + (e.clientX - d.x) / d.view.scale, cy: d.view.cy + (e.clientY - d.y) / d.view.scale });
           }}
@@ -576,9 +728,22 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
             if (under.length) {
               setOpen(under);
               setPlaying(false);
-            } else setOpen(undefined);
+              return;
+            }
+            setOpen(undefined);
+            // A click on a battle zooms in until its kills and deaths show.
+            const b = battleUnder(e);
+            if (b) {
+              focused.current = true;
+              setFollow(false);
+              setHoverBattle(undefined);
+              setView({ cx: b.y!, cy: b.x!, scale: BATTLE_ZOOM * 1.1 });
+            }
           }}
-          onPointerLeave={() => setHover(undefined)}
+          onPointerLeave={() => {
+            setHover(undefined);
+            setHoverBattle(undefined);
+          }}
         >
           <canvas ref={canvasRef} role="img" aria-label={`Map of ${j.character.name}'s path on ${continentName(continent)}`} />
           <div class="hud">
@@ -600,6 +765,15 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
               {hover[0].k === "note" ? "Note" : hover[0].title}
               {hover.length > 1 ? ` +${hover.length - 1}` : ""}
             </span>
+          )}
+          {hoverBattle && shown && !openShown && (
+            <BattleCard
+              b={hoverBattle}
+              x={screen(shown, size.w, size.h).sx(hoverBattle.y!)}
+              y={screen(shown, size.w, size.h).sy(hoverBattle.x!)}
+              w={size.w}
+              here={battles.filter((x) => x.zone && x.zone === hoverBattle.zone && x.first <= now)}
+            />
           )}
           {openShown && shown && (
             <PinCard
@@ -642,6 +816,8 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
                 {ticks.map((t) => (
                   <div class="tick" key={t.key} style={{ left: `${t.at * 100}%`, background: t.color }} />
                 ))}
+                {layers.has("pvp") &&
+                  battleTicks.map((t) => <div class="tick" key={t.key} style={{ left: `${t.at * 100}%`, background: "#E0B252", height: "14px", top: "-3px" }} />)}
                 <div class="knob" style={{ left: `${clock.total ? (r / clock.total) * 100 : 0}%` }} />
                 <input
                   type="range"
@@ -668,7 +844,7 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
             </div>
           </div>
           <span class="tiny muted">
-            Ticks on the timeline: white = level up, red = death. The replay skips time spent offline and inside dungeons, where the game gives
+            Ticks on the timeline: white = level up, red = death{battles.length ? ", gold = battle" : ""}. The replay skips time spent offline and inside dungeons, where the game gives
             no position.
           </span>
         </div>
@@ -695,6 +871,13 @@ function Player({ j, base, shots }: { j: Journey; base: string; shots: Screensho
               <span>{l.label}</span>
             </label>
           ))}
+          {battles.length > 0 && layers.has("pvp") && (
+            <label class="layer">
+              <input type="checkbox" checked={slowBattles} onChange={() => setSlowBattles(!slowBattles)} />
+              <span class="swatch" style={{ visibility: "hidden" }} />
+              <span>Slow the replay through battles</span>
+            </label>
+          )}
         </div>
         <div class="card" style={{ padding: "20px", gap: "12px" }}>
           <h2 style={{ fontSize: "20px" }}>Happening now</h2>

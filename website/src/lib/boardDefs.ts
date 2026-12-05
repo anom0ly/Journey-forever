@@ -5,7 +5,7 @@ import { FACTIONS, RAID_BOSSES } from "./sixtyLists";
 
 // Bumped when the numbers are worked out differently, so stored characters
 // are worked out again by their owner's browser.
-export const BOARDS_VERSION = 6;
+export const BOARDS_VERSION = 7;
 
 // New times that would be in the top HELD_TOP on these boards wait for the
 // reviewer's approval before they're listed (worker/boards.ts).
@@ -95,6 +95,8 @@ export const BOARDS: BoardDef[] = [
   { id: "bgwins", group: "pvp", title: "Most battleground wins", sub: "Battlegrounds won", fmt: "count", dir: "desc" },
   { id: "winrate", group: "pvp", title: "Best win rate", sub: "Battlegrounds, at least 20 finished", fmt: "percent", dir: "desc" },
   { id: "duels", group: "pvp", title: "Most duels won", sub: "Duels won", fmt: "count", dir: "desc" },
+  { id: "wpkills", group: "pvp", title: "Most players killed in the world", sub: "Honorable kills outside battlegrounds, from Road to Sixty 1.21 on", fmt: "count", dir: "desc" },
+  { id: "wphonor", group: "pvp", title: "Most honor from the world", sub: "Honor from kills outside battlegrounds, from Road to Sixty 1.21 on", fmt: "count", dir: "desc" },
 
   { id: "firstboss", group: "sixty", title: "First to kill {p}", sub: "Date of the first kill", fmt: "date", dir: "asc", param: "raidboss", defaultParam: "Ragnaros" },
   { id: "bosskills", group: "sixty", title: "Most raid boss kills", sub: "Raid bosses killed, counting repeats", fmt: "count", dir: "desc" },
@@ -164,6 +166,7 @@ export const CARDS: Record<GroupId, CardDef[]> = {
     { title: "Battlegrounds", boards: [{ id: "hk", label: "Honorable kills" }, { id: "bgwins", label: "Wins" }] },
     { title: "Best win rate", boards: [{ id: "winrate", label: "" }] },
     { title: "Most duels won", boards: [{ id: "duels", label: "" }] },
+    { title: "Open world", boards: [{ id: "wpkills", label: "Players killed" }, { id: "wphonor", label: "Honor" }] },
   ],
   sixty: [
     { title: "First raid boss kill", boards: [{ id: "firstboss", label: "" }] },

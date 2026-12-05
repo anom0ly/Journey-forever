@@ -1,4 +1,4 @@
-// Road to Sixty (v1.15 to 1.18, saved layout DATA_VERSION 4): RoadToSixtyCharDB, one
+// Road to Sixty (v1.15 to 1.23, saved layout DATA_VERSION 4): RoadToSixtyCharDB, one
 // per character, holds the journey: path segments, an event timeline and a
 // snapshot at each level. RoadToSixtyDB, account-wide, holds the roster
 // (each character's name, realm and class by GUID).
@@ -11,6 +11,7 @@
 import type { Item, JEvent, LevelInfo, PvpSummary, RunSummary, Segment, Session } from "../journey";
 import { entries, isObj, list, num, str, type LuaValue } from "../lua";
 import { parseItem } from "../wow";
+import { isOwnName } from "../deathKind";
 import type { Contribution, FileContext } from "./types";
 
 export const RTS_KNOWN_VERSION = 4;
@@ -95,7 +96,7 @@ const DUEL_RESULTS = new Set(["won", "lost", "fled", "theyFled"]);
 
 // One saved event as the site's event, or undefined for a kind it skips.
 // f is the kind's own fields (the saved array from its sixth entry).
-function convert(kind: string, f: LuaValue[], names: Record<string, string>): Record<string, unknown> | undefined {
+function convert(kind: string, f: LuaValue[], names: Record<string, string>, ctx: FileContext): Record<string, unknown> | undefined {
   switch (kind) {
     case "on":
       // money: the gold held at login (1.18 on).
@@ -106,16 +107,32 @@ function convert(kind: string, f: LuaValue[], names: Record<string, string>): Re
       return { level: num(f[0]) };
     case "die": {
       // Who killed the player (1.18 on): kind "p" a player, "pet" a player's
-      // pet, "e" the world (falling, lava), nil a creature. A player's or a
-      // pet's name names another player, so only the kind is kept.
+      // pet, "e" the world (falling, lava), "self" the player's own blow (an
+      // explosive backfiring, 1.21 on; before, "p" with their own name), nil
+      // a creature. A player's or a pet's name names another player, so only
+      // the kind is kept, and the player's class, level and race when seen
+      // (1.21 on); the guild is left out.
       const kind = str(f[1]);
-      const killerKind = kind === "p" ? "player" : kind === "pet" ? "pet" : kind === "e" ? "world" : f[0] !== undefined ? "creature" : undefined;
+      const own = kind === "self" || (kind === "p" && isOwnName(ctx.character, str(f[0])));
+      const killerKind = own ? "self" : kind === "p" ? "player" : kind === "pet" ? "pet" : kind === "e" ? "world" : f[0] !== undefined ? "creature" : undefined;
+      const pvp = killerKind === "player" || killerKind === "pet";
+      // Files picked without their folder don't say whose they are: the
+      // name waits for readUpload to compare, then goes (upload.ts).
+      const unsure = kind === "p" && !ctx.character ? str(f[0]) : undefined;
       return {
-        killer: killerKind === "player" || killerKind === "pet" ? undefined : str(f[0]),
+        killerName: unsure,
+        killer: pvp || own ? undefined : str(f[0]),
         killerKind,
         spell: str(f[2]),
+        killerClass: pvp ? str(f[3]) : undefined,
+        killerLevel: pvp ? num(f[4]) : undefined,
+        killerRace: pvp ? str(f[5]) : undefined,
       };
     }
+    case "hk":
+      // An enemy player killed in the open world (1.21 on). Their name and
+      // guild are left out; rank, honor, class, level and race stay.
+      return { rank: str(f[1]), honor: num(f[2]), class: str(f[3]), level: num(f[4]), race: str(f[5]) };
     case "qa":
       return { questID: num(f[0]) };
     case "qd":
@@ -295,7 +312,7 @@ export function parseRoadToSixtyChar(db: LuaValue | undefined, ctx: FileContext)
     const e = list(raw);
     const t = num(e[0]), kind = str(e[1]);
     if (t === undefined || !kind) continue;
-    const fields = convert(kind, e.slice(5), items);
+    const fields = convert(kind, e.slice(5), items, ctx);
     if (!fields) continue;
     const ev: JEvent = { t, k: kind, ...clean(fields) };
     const c = num(e[2]), x = num(e[3]), y = num(e[4]);
@@ -341,6 +358,7 @@ export interface RosterEntry {
   name?: string;
   realm?: string;
   className?: string;
+  race?: string; // the race's file name, e.g. "Scourge" (1.21 on)
   level?: number;
 }
 
@@ -357,6 +375,7 @@ export function parseRoadToSixtyAccount(db: LuaValue | undefined): RosterEntry[]
       name: str(r.name),
       realm: str(r.realm),
       className: str(r.class),
+      race: str(r.race),
       level: num(r.level),
     });
   }

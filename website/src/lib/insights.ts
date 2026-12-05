@@ -9,6 +9,8 @@ export { dungeonRuns };
 import { decodeSegment, distanceByMode } from "./path";
 import { QUALITY_NAMES } from "./wow";
 import { levelSeconds } from "./levelTime";
+import { isSelfDeath } from "./deathKind";
+import { playerLabel } from "./pvpLabels";
 
 export interface Tile {
   label: string;
@@ -139,7 +141,7 @@ export function tiles(j: Journey): Tile[] {
     {
       label: "Deaths",
       value: deathCount(j),
-      sub: deaths.at(-1)?.killerKind === "player" ? "last: another player" : deaths.length && typeof deaths.at(-1)!.killer === "string" ? `last: ${deaths.at(-1)!.killer}` : undefined,
+      sub: deaths.length && killerText(j, deaths.at(-1)!, false) !== "unknown" ? `last: ${killerText(j, deaths.at(-1)!, false)}` : undefined,
     },
     {
       label: "Dungeons cleared",
@@ -210,13 +212,25 @@ export interface DeathRow {
   where?: string;
 }
 
+// Who killed the character, never by name: "another player", "a level 44 Orc
+// Rogue", "your own explosive". cap: start with a capital.
+export function killerText(j: Journey, e: JEvent, cap: boolean): string {
+  let s: string;
+  if (isSelfDeath(j, e)) s = "your own explosive";
+  else if (e.killerKind === "player" || e.killerKind === "pet") {
+    const who = playerLabel(e.killerClass, e.killerRace, e.killerLevel);
+    s = e.killerKind === "pet" ? (who ? `a ${who}'s pet` : "another player's pet") : who ? `a ${who}` : "another player";
+  } else s = typeof e.killer === "string" ? e.killer : "unknown";
+  return cap ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
 export function deathRows(j: Journey): DeathRow[] {
   return j.events
     .filter((e) => e.k === "die")
     .map((e) => ({
       t: e.t,
       level: e.level as number | undefined,
-      killer: e.killerKind === "player" ? "Another player" : (e.killer as string | undefined),
+      killer: e.killerKind === "player" || e.killerKind === "pet" || isSelfDeath(j, e) ? killerText(j, e, true) : (e.killer as string | undefined),
       where: [e.dungeon ?? e.zone ?? zoneAt(j, e.t), e.subzone].filter(Boolean).join(", ") || undefined,
     }))
     .reverse();
@@ -275,7 +289,16 @@ export function moments(j: Journey): Moment[] {
 export function describe(j: Journey, e: JEvent): { text: string; tone: "gold" | "red" | "plain" | "muted" | "lilac" } | undefined {
   switch (e.k) {
     case "lvl": return { text: `Reached level ${e.level}`, tone: "gold" };
-    case "die": return { text: e.killerKind === "player" ? "Killed by another player" : e.killer ? `Died to ${e.killer}` : "Died", tone: "red" };
+    case "die": {
+      if (isSelfDeath(j, e)) return { text: "Killed by your own explosive", tone: "red" };
+      if (e.killerKind === "player" || e.killerKind === "pet") return { text: `Killed by ${killerText(j, e, false)}`, tone: "red" };
+      return { text: e.killer ? `Died to ${e.killer}` : "Died", tone: "red" };
+    }
+    case "hk": {
+      const who = playerLabel(e.class, e.race, e.level);
+      const honor = typeof e.honor === "number" && e.honor > 0 ? ` (${e.honor} honor)` : "";
+      return { text: `Killed ${who ? `a ${who}` : "an enemy player"}${honor}`, tone: "gold" };
+    }
     case "qd": return { text: `Quest: ${e.title ?? `#${e.questID}`}`, tone: "gold" };
     case "zone": return { text: `Entered ${zoneName(j, e.mapID)}`, tone: "plain" };
     case "in": return { text: `Entered ${e.name ?? "a dungeon"}`, tone: "lilac" };
